@@ -1,0 +1,56 @@
+using System.Text;
+using ImageAnalysis.Application.JpegStructure;
+
+namespace ImageAnalysis.Tests.Application.JpegStructure;
+
+/// <summary>
+/// Monta JPEGs sintéticos byte a byte para os testes da estrutura. Não gera imagens decodificáveis:
+/// o conteúdo dos segmentos é só o suficiente para o parser, que lê a sequência de segmentos.
+/// </summary>
+public sealed class JpegBuilder
+{
+    private readonly List<byte> _bytes = new();
+
+    // Posição em que o próximo marcador será escrito, para conferir offsets nos testes.
+    public int Position => _bytes.Count;
+
+    public JpegBuilder Soi() => Marker(JpegMarkers.Soi);
+
+    public JpegBuilder Eoi() => Marker(JpegMarkers.Eoi);
+
+    // Marcador sem tamanho (SOI, EOI, RSTn, TEM).
+    public JpegBuilder Marker(byte marker) => Raw(0xFF, marker);
+
+    // Segmento com campo de tamanho: FF marker, tamanho (payload + 2) em big-endian, payload.
+    public JpegBuilder Segment(byte marker, params byte[] payload)
+    {
+        var length = payload.Length + 2;
+        return Raw(0xFF, marker, (byte)(length >> 8), (byte)length).Raw(payload);
+    }
+
+    // APPn com identificador terminado em nulo seguido de conteúdo.
+    public JpegBuilder App(int n, string identifier, params byte[] content) =>
+        Segment((byte)(JpegMarkers.App0 + n), [.. Encoding.ASCII.GetBytes(identifier), 0x00, .. content]);
+
+    public JpegBuilder Dqt() => Segment(JpegMarkers.Dqt, [0x00, .. new byte[64]]);
+
+    public JpegBuilder Sof0() => Segment(JpegMarkers.Sof0, 0x08, 0x00, 0x10, 0x00, 0x10, 0x01, 0x01, 0x11, 0x00);
+
+    public JpegBuilder Dht() => Segment(JpegMarkers.Dht, [0x00, .. new byte[16]]);
+
+    // SOS com cabeçalho mínimo de um componente, seguido dos dados comprimidos informados.
+    public JpegBuilder Sos(params byte[] entropyData) =>
+        Segment(JpegMarkers.Sos, 0x01, 0x01, 0x00, 0x00, 0x3F, 0x00).Raw(entropyData);
+
+    public JpegBuilder Raw(params byte[] bytes)
+    {
+        _bytes.AddRange(bytes);
+        return this;
+    }
+
+    public byte[] Build() => _bytes.ToArray();
+
+    // Layout mínimo de um JPEG baseline: SOI, DQT, SOF0, DHT, SOS com dados, EOI.
+    public static JpegBuilder Minimal(params byte[] entropyData) =>
+        new JpegBuilder().Soi().Dqt().Sof0().Dht().Sos(entropyData.Length > 0 ? entropyData : [0x12, 0x34, 0x56]);
+}
