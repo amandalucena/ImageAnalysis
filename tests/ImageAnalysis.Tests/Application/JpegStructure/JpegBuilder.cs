@@ -32,7 +32,19 @@ public sealed class JpegBuilder
     public JpegBuilder App(int n, string identifier, params byte[] content) =>
         Segment((byte)(JpegMarkers.App0 + n), [.. Encoding.ASCII.GetBytes(identifier), 0x00, .. content]);
 
-    public JpegBuilder Dqt() => Segment(JpegMarkers.Dqt, [0x00, .. new byte[64]]);
+    // DQT com uma tabela de 8 bits, id 0, todos os valores 1 (zero é proibido pela norma).
+    public JpegBuilder Dqt() => Segment(JpegMarkers.Dqt, QuantizationTablePayload(0, 8, Enumerable.Repeat(1, 64).ToArray()));
+
+    // Uma tabela de quantização: Pq/Tq e os valores com 1 byte (8 bits) ou 2 (16 bits).
+    public static byte[] QuantizationTablePayload(byte id, int precision, int[] values) =>
+    [
+        (byte)(((precision == 16 ? 1 : 0) << 4) | id),
+        .. values.SelectMany(v => precision == 16 ? new[] { (byte)(v >> 8), (byte)v } : new[] { (byte)v })
+    ];
+
+    // Uma tabela Huffman: Tc/Th, as 16 contagens e os símbolos.
+    public static byte[] HuffmanTablePayload(int tableClass, byte id, int[] counts, byte[] symbols) =>
+        [(byte)((tableClass << 4) | id), .. counts.Select(c => (byte)c), .. symbols];
 
     public JpegBuilder Sof0() => Segment(JpegMarkers.Sof0, 0x08, 0x00, 0x10, 0x00, 0x10, 0x01, 0x01, 0x11, 0x00);
 

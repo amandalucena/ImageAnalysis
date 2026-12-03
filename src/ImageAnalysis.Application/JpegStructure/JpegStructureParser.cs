@@ -10,7 +10,7 @@ namespace ImageAnalysis.Application.JpegStructure;
 /// malformado nunca lança exceção: vira problemas registrados na estrutura.
 ///
 /// Além da sequência de segmentos (marcadores, posições, tamanhos, identificadores APPn,
-/// extensão dos scans e dados depois do EOI), lê o conteúdo de SOF, SOS e DRI pelo
+/// extensão dos scans e dados depois do EOI), lê o conteúdo de SOF, SOS, DRI, DQT e DHT pelo
 /// JpegSegmentContentReader e conta os marcadores RSTn de cada scan. A interpretação desses
 /// dados (ex.: restarts esperados × encontrados) fica nas regras de achados.
 /// </summary>
@@ -29,6 +29,8 @@ public static class JpegStructureParser
         var issues = new List<JpegStructureIssue>();
         var frames = new List<JpegFrameHeader>();
         var scans = new List<JpegScan>();
+        var quantizationTables = new List<JpegQuantizationTable>();
+        var huffmanTables = new List<JpegHuffmanTable>();
 
         if (data.Length < 2 || data[0] != 0xFF || data[1] != JpegMarkers.Soi)
         {
@@ -141,6 +143,20 @@ public static class JpegStructureParser
                     frames.Add(frame.Value);
                 AddContentIssue(issues, offset, frame.Problem);
             }
+            else if (marker == JpegMarkers.Dqt)
+            {
+                var tables = JpegSegmentContentReader.ReadQuantizationTables(offset, payload);
+                if (tables.Value is not null)
+                    quantizationTables.AddRange(tables.Value);
+                AddContentIssue(issues, offset, tables.Problem);
+            }
+            else if (marker == JpegMarkers.Dht)
+            {
+                var tables = JpegSegmentContentReader.ReadHuffmanTables(offset, payload);
+                if (tables.Value is not null)
+                    huffmanTables.AddRange(tables.Value);
+                AddContentIssue(issues, offset, tables.Problem);
+            }
             else if (marker == JpegMarkers.Dri)
             {
                 var interval = JpegSegmentContentReader.ReadRestartInterval(payload);
@@ -177,7 +193,9 @@ public static class JpegStructureParser
         {
             TrailingDataStartsWithJpeg = trailingStartsWithJpeg,
             Frames = frames,
-            Scans = scans
+            Scans = scans,
+            QuantizationTables = quantizationTables,
+            HuffmanTables = huffmanTables
         };
     }
 

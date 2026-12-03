@@ -55,7 +55,7 @@ public enum JpegStructureIssueType
     // Limite de segmentos ou de problemas atingido; o restante do arquivo não foi lido.
     LimitExceeded = 6,
 
-    // Conteúdo de um SOF, SOS ou DRI fora da norma: tamanho incompatível com o que o próprio
+    // Conteúdo de um SOF, SOS, DRI, DQT ou DHT fora da norma: tamanho incompatível com o que o próprio
     // segmento declara ou valores fora do permitido. A leitura dos segmentos continua.
     InvalidSegmentContent = 7
 }
@@ -110,6 +110,11 @@ public sealed record JpegFileStructure
 
     // Um item por SOS, inclusive os de cabeçalho malformado (Header nulo).
     public IReadOnlyList<JpegScan> Scans { get; init; } = [];
+
+    // Todas as definições de tabelas, na ordem do arquivo, inclusive redefinições do mesmo id.
+    public IReadOnlyList<JpegQuantizationTable> QuantizationTables { get; init; } = [];
+
+    public IReadOnlyList<JpegHuffmanTable> HuffmanTables { get; init; } = [];
 
     public JpegFrameHeader? Frame => Frames.Count > 0 ? Frames[0] : null;
 }
