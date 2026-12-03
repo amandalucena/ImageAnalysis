@@ -53,7 +53,11 @@ public enum JpegStructureIssueType
     UnexpectedMarker = 5,
 
     // Limite de segmentos ou de problemas atingido; o restante do arquivo não foi lido.
-    LimitExceeded = 6
+    LimitExceeded = 6,
+
+    // Conteúdo de um SOF, SOS ou DRI fora da norma: tamanho incompatível com o que o próprio
+    // segmento declara ou valores fora do permitido. A leitura dos segmentos continua.
+    InvalidSegmentContent = 7
 }
 
 /// <summary>
@@ -100,4 +104,12 @@ public sealed record JpegFileStructure
     // Os dados depois do EOI começam com a assinatura de outro JPEG (FF D8 FF), como em
     // miniaturas MPF, motion photos ou imagens concatenadas.
     public bool TrailingDataStartsWithJpeg { get; init; }
+
+    // Cabeçalhos SOF legíveis, na ordem do arquivo. Um JPEG comum tem exatamente um.
+    public IReadOnlyList<JpegFrameHeader> Frames { get; init; } = [];
+
+    // Um item por SOS, inclusive os de cabeçalho malformado (Header nulo).
+    public IReadOnlyList<JpegScan> Scans { get; init; } = [];
+
+    public JpegFrameHeader? Frame => Frames.Count > 0 ? Frames[0] : null;
 }

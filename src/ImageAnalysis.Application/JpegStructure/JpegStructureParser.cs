@@ -9,8 +9,10 @@ namespace ImageAnalysis.Application.JpegStructure;
 /// segmentos e de problemas é limitado e todo laço avança pelo menos um byte. Um arquivo
 /// malformado nunca lança exceção: vira problemas registrados na estrutura.
 ///
-/// Escopo: só a sequência de segmentos (marcadores, posições, tamanhos, identificadores APPn,
-/// extensão dos scans e dados depois do EOI). O conteúdo de SOF, DQT, DHT etc. é lido à parte.
+/// Além da sequência de segmentos (marcadores, posições, tamanhos, identificadores APPn,
+/// extensão dos scans e dados depois do EOI), lê o conteúdo de SOF, SOS e DRI pelo
+/// JpegSegmentContentReader e conta os marcadores RSTn de cada scan. A interpretação desses
+/// dados (ex.: restarts esperados × encontrados) fica nas regras de achados.
 /// </summary>
 public static class JpegStructureParser
 {
@@ -25,6 +27,8 @@ public static class JpegStructureParser
     {
         var segments = new List<JpegSegment>();
         var issues = new List<JpegStructureIssue>();
+        var frames = new List<JpegFrameHeader>();
+        var scans = new List<JpegScan>();
 
         if (data.Length < 2 || data[0] != 0xFF || data[1] != JpegMarkers.Soi)
         {
@@ -36,6 +40,9 @@ public static class JpegStructureParser
 
         var position = 2;
         int? eoiOffset = null;
+
+        // Intervalo do último DRI lido; null quando esse DRI está malformado.
+        int? restartInterval = 0;
 
         while (position < data.Length)
         {
@@ -127,12 +134,32 @@ public static class JpegStructureParser
             var appIdentifier = JpegMarkers.IsApp(marker) ? ReadAppIdentifier(payload) : null;
             position += length;
 
+            if (JpegMarkers.IsStartOfFrame(marker))
+            {
+                var frame = JpegSegmentContentReader.ReadFrameHeader(marker, offset, payload);
+                if (frame.Value is not null)
+                    frames.Add(frame.Value);
+                AddContentIssue(issues, offset, frame.Problem);
+            }
+            else if (marker == JpegMarkers.Dri)
+            {
+                var interval = JpegSegmentContentReader.ReadRestartInterval(payload);
+                restartInterval = interval.Value?.Mcus;
+                AddContentIssue(issues, offset, interval.Problem);
+            }
+
             int? entropyDataLength = null;
             if (marker == JpegMarkers.Sos)
             {
-                var scanEnd = FindScanEnd(data, position);
-                entropyDataLength = scanEnd - position;
-                position = scanEnd;
+                var header = JpegSegmentContentReader.ReadScanHeader(payload);
+                AddContentIssue(issues, offset, header.Problem);
+
+                var scan = ReadScanData(data, position);
+                entropyDataLength = scan.End - position;
+                position = scan.End;
+
+                scans.Add(new JpegScan(offset, header.Value, restartInterval, entropyDataLength.Value,
+                    scan.RestartCount, scan.SequenceBreakOffset));
             }
 
             segments.Add(new JpegSegment(marker, name, offset, length, appIdentifier, entropyDataLength));
@@ -148,37 +175,64 @@ public static class JpegStructureParser
 
         return new JpegFileStructure(data.Length, segments, issues, eoiOffset)
         {
-            TrailingDataStartsWithJpeg = trailingStartsWithJpeg
+            TrailingDataStartsWithJpeg = trailingStartsWithJpeg,
+            Frames = frames,
+            Scans = scans
         };
     }
 
+    private static void AddContentIssue(List<JpegStructureIssue> issues, int offset, string? problem)
+    {
+        if (problem is not null)
+            issues.Add(new(JpegStructureIssueType.InvalidSegmentContent, offset, problem));
+    }
+
+    private readonly record struct ScanData(int End, int RestartCount, int? SequenceBreakOffset);
+
     // Avança pelos dados comprimidos de um scan até o próximo marcador de verdade. Dentro do scan,
     // FF 00 é um byte FF dos dados, FF D0–D7 são marcadores de restart que fazem parte do scan e
-    // FF FF é enchimento antes de um marcador. Devolve a posição do FF do marcador seguinte, ou o
-    // fim do arquivo se o scan não terminar.
-    private static int FindScanEnd(ReadOnlySpan<byte> data, int position)
+    // FF FF é enchimento antes de um marcador. Devolve a posição do FF do marcador seguinte (ou o
+    // fim do arquivo se o scan não terminar), quantos RSTn havia e onde a sequência RST0…RST7,
+    // que recomeça em cada scan, foi quebrada pela primeira vez.
+    private static ScanData ReadScanData(ReadOnlySpan<byte> data, int position)
     {
+        var restartCount = 0;
+        var expectedRestart = 0;
+        int? sequenceBreak = null;
+
         while (position < data.Length)
         {
             var next = data[position..].IndexOf((byte)0xFF);
             if (next < 0)
-                return data.Length;
+                break;
 
             position += next;
             if (position + 1 >= data.Length)
-                return data.Length;
+                break;
 
             var following = data[position + 1];
 
-            if (following == 0x00 || JpegMarkers.IsRestart(following))
+            if (JpegMarkers.IsRestart(following))
+            {
+                var number = following - JpegMarkers.Rst0;
+                if (number != expectedRestart)
+                    sequenceBreak ??= position;
+
+                // Depois de uma quebra, segue a numeração encontrada, para que um único RST
+                // perdido não marque todos os seguintes.
+                expectedRestart = (number + 1) & 0x07;
+                restartCount++;
+                position += 2;
+            }
+            else if (following == 0x00)
                 position += 2;
             else if (following == 0xFF)
                 position++;
             else
-                return position;
+                return new ScanData(position, restartCount, sequenceBreak);
         }
 
-        return data.Length;
+        return new ScanData(data.Length, restartCount, sequenceBreak);
     }
 
     // Texto ASCII até o primeiro byte nulo, no início do conteúdo do APPn. Null quando não há

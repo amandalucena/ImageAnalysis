@@ -36,6 +36,26 @@ public sealed class JpegBuilder
 
     public JpegBuilder Sof0() => Segment(JpegMarkers.Sof0, 0x08, 0x00, 0x10, 0x00, 0x10, 0x01, 0x01, 0x11, 0x00);
 
+    // SOF com os campos informados; cada componente é (id, H, V, tabela de quantização).
+    public JpegBuilder Sof(byte marker, int precision, int height, int width, params (byte Id, int H, int V, byte Tq)[] components) =>
+        Segment(marker, SofPayload(precision, height, width, components));
+
+    public static byte[] SofPayload(int precision, int height, int width, params (byte Id, int H, int V, byte Tq)[] components) =>
+    [
+        (byte)precision, (byte)(height >> 8), (byte)height, (byte)(width >> 8), (byte)width, (byte)components.Length,
+        .. components.SelectMany(c => new[] { c.Id, (byte)((c.H << 4) | c.V), c.Tq })
+    ];
+
+    public JpegBuilder Dri(int interval) => Segment(JpegMarkers.Dri, (byte)(interval >> 8), (byte)interval);
+
+    // SOS com os componentes informados (id, tabela DC, tabela AC) e parâmetros sequenciais.
+    public JpegBuilder SosWith((byte Id, byte Td, byte Ta)[] components, params byte[] entropyData) =>
+        Segment(JpegMarkers.Sos, [
+            (byte)components.Length,
+            .. components.SelectMany(c => new[] { c.Id, (byte)((c.Td << 4) | c.Ta) }),
+            0x00, 0x3F, 0x00
+        ]).Raw(entropyData);
+
     public JpegBuilder Dht() => Segment(JpegMarkers.Dht, [0x00, .. new byte[16]]);
 
     // SOS com cabeçalho mínimo de um componente, seguido dos dados comprimidos informados.

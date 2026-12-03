@@ -405,4 +405,224 @@ public class JpegStructureParserTests
 
         Assert.Equal(["JFIF", "Exif", "http://ns.adobe.com/xap/1.0/"], identifiers);
     }
+
+    [Fact]
+    public void Parse_Sof_RegistraOQuadroLido()
+    {
+        var builder = new JpegBuilder().Soi().Dqt();
+        var sofOffset = builder.Position;
+        var data = builder.Sof(JpegMarkers.Sof2, 8, 3000, 4000, (1, 2, 2, 0), (2, 1, 1, 1), (3, 1, 1, 1))
+            .Dht().Sos(0x11).Eoi().Build();
+
+        var structure = JpegStructureParser.Parse(data);
+
+        var frame = Assert.Single(structure.Frames);
+        Assert.Same(frame, structure.Frame);
+        Assert.Equal(sofOffset, frame.SegmentOffset);
+        Assert.Equal(JpegCodingProcess.Progressive, frame.Process);
+        Assert.Equal(JpegChromaSubsampling.S420, frame.ChromaSubsampling);
+        Assert.Empty(structure.Issues);
+    }
+
+    [Fact]
+    public void Parse_SemSof_SemQuadro()
+    {
+        var structure = JpegStructureParser.Parse(new JpegBuilder().Soi().Dqt().Eoi().Build());
+
+        Assert.Empty(structure.Frames);
+        Assert.Null(structure.Frame);
+    }
+
+    [Fact]
+    public void Parse_SofMalformado_RegistraProblemaEContinua()
+    {
+        var builder = new JpegBuilder().Soi();
+        var sofOffset = builder.Position;
+        var data = builder.Segment(JpegMarkers.Sof0, 0x08, 0x00).Dht().Sos(0x11).Eoi().Build();
+
+        var structure = JpegStructureParser.Parse(data);
+
+        Assert.Empty(structure.Frames);
+        var issue = Assert.Single(structure.Issues);
+        Assert.Equal(JpegStructureIssueType.InvalidSegmentContent, issue.Type);
+        Assert.Equal(sofOffset, issue.Offset);
+        Assert.Equal(["SOI", "SOF0", "DHT", "SOS", "EOI"], structure.Segments.Select(s => s.Name));
+    }
+
+    [Fact]
+    public void Parse_SofComValorForaDaNorma_RegistraQuadroEProblema()
+    {
+        var data = new JpegBuilder().Soi().Sof(JpegMarkers.Sof0, 12, 16, 16, (1, 1, 1, 0)).Eoi().Build();
+
+        var structure = JpegStructureParser.Parse(data);
+
+        Assert.Equal(12, Assert.Single(structure.Frames).Precision);
+        Assert.Equal(JpegStructureIssueType.InvalidSegmentContent, Assert.Single(structure.Issues).Type);
+    }
+
+    [Fact]
+    public void Parse_DoisSof_RegistraOsDois()
+    {
+        var data = new JpegBuilder().Soi().Sof0().Sof(JpegMarkers.Sof2, 8, 32, 32, (1, 1, 1, 0)).Eoi().Build();
+
+        var structure = JpegStructureParser.Parse(data);
+
+        Assert.Equal([JpegMarkers.Sof0, JpegMarkers.Sof2], structure.Frames.Select(f => f.Marker));
+        Assert.Equal(JpegMarkers.Sof0, structure.Frame!.Marker);
+    }
+
+    [Fact]
+    public void Parse_Scan_RegistraCabecalhoEDadosSemDri()
+    {
+        var data = JpegBuilder.Minimal(0x11, 0x22, 0x33).Eoi().Build();
+
+        var structure = JpegStructureParser.Parse(data);
+
+        var scan = Assert.Single(structure.Scans);
+        Assert.Equal(structure.Segments.Single(s => s.Name == "SOS").Offset, scan.SegmentOffset);
+        Assert.Equal([new JpegScanComponent(1, 0, 0)], scan.Header!.Components);
+        Assert.Equal(0, scan.RestartInterval);
+        Assert.Equal(3, scan.EntropyDataLength);
+        Assert.Equal(0, scan.RestartMarkerCount);
+        Assert.Null(scan.RestartSequenceBreakOffset);
+    }
+
+    [Fact]
+    public void Parse_ScanComRestartsEmSequencia_ContaSemQuebra()
+    {
+        // 10 restarts: RST0…RST7 e de novo RST0, RST1.
+        var entropy = Enumerable.Range(0, 10)
+            .SelectMany(i => new byte[] { 0x11, 0xFF, (byte)(JpegMarkers.Rst0 + i % 8) })
+            .Append((byte)0x22).ToArray();
+        var data = new JpegBuilder().Soi().Dqt().Sof0().Dht().Dri(4).Sos(entropy).Eoi().Build();
+
+        var structure = JpegStructureParser.Parse(data);
+
+        var scan = Assert.Single(structure.Scans);
+        Assert.Equal(4, scan.RestartInterval);
+        Assert.Equal(10, scan.RestartMarkerCount);
+        Assert.Null(scan.RestartSequenceBreakOffset);
+        Assert.Empty(structure.Issues);
+    }
+
+    [Fact]
+    public void Parse_RestartPulado_RegistraAPrimeiraQuebra()
+    {
+        var builder = new JpegBuilder().Soi().Dqt().Sof0().Dht().Dri(1)
+            .Sos(0x11, 0xFF, JpegMarkers.Rst0, 0x22);
+        var breakOffset = builder.Position;
+        // RST1 ausente; depois do RST2 a sequência segue normal (RST3) e não marca outra quebra.
+        var data = builder.Raw(0xFF, JpegMarkers.Rst0 + 2, 0x33, 0xFF, JpegMarkers.Rst0 + 3, 0x44).Eoi().Build();
+
+        var scan = Assert.Single(JpegStructureParser.Parse(data).Scans);
+
+        Assert.Equal(3, scan.RestartMarkerCount);
+        Assert.Equal(breakOffset, scan.RestartSequenceBreakOffset);
+    }
+
+    [Fact]
+    public void Parse_ScanQueNaoComecaEmRst0_RegistraQuebra()
+    {
+        var builder = new JpegBuilder().Soi().Dqt().Sof0().Dht().Dri(1).Sos(0x11);
+        var breakOffset = builder.Position;
+        var data = builder.Raw(0xFF, JpegMarkers.Rst0 + 1, 0x22).Eoi().Build();
+
+        Assert.Equal(breakOffset, Assert.Single(JpegStructureParser.Parse(data).Scans).RestartSequenceBreakOffset);
+    }
+
+    [Fact]
+    public void Parse_VariosScans_ASequenciaRecomecaEmCadaUm()
+    {
+        var data = new JpegBuilder().Soi().Dqt().Sof(JpegMarkers.Sof2, 8, 16, 16, (1, 1, 1, 0)).Dht().Dri(1)
+            .Sos(0x11, 0xFF, JpegMarkers.Rst0, 0x22, 0xFF, JpegMarkers.Rst0 + 1, 0x33)
+            .Sos(0x44, 0xFF, JpegMarkers.Rst0, 0x55)
+            .Eoi().Build();
+
+        var scans = JpegStructureParser.Parse(data).Scans;
+
+        Assert.Equal([2, 1], scans.Select(s => s.RestartMarkerCount));
+        Assert.All(scans, s => Assert.Null(s.RestartSequenceBreakOffset));
+    }
+
+    [Fact]
+    public void Parse_DriEntreScans_CadaScanUsaOIntervaloEmVigor()
+    {
+        var data = new JpegBuilder().Soi().Dqt().Sof(JpegMarkers.Sof2, 8, 16, 16, (1, 1, 1, 0)).Dht()
+            .Sos(0x11)
+            .Dri(8).Sos(0x22)
+            .Dri(0).Sos(0x33)
+            .Eoi().Build();
+
+        var scans = JpegStructureParser.Parse(data).Scans;
+
+        Assert.Equal([0, 8, 0], scans.Select(s => s.RestartInterval));
+    }
+
+    [Fact]
+    public void Parse_DriMalformado_IntervaloDesconhecidoNosScansSeguintes()
+    {
+        var builder = new JpegBuilder().Soi().Dqt().Sof0().Dht();
+        var driOffset = builder.Position;
+        var data = builder.Segment(JpegMarkers.Dri, 0x00).Sos(0x11).Eoi().Build();
+
+        var structure = JpegStructureParser.Parse(data);
+
+        Assert.Null(Assert.Single(structure.Scans).RestartInterval);
+        var issue = Assert.Single(structure.Issues);
+        Assert.Equal(JpegStructureIssueType.InvalidSegmentContent, issue.Type);
+        Assert.Equal(driOffset, issue.Offset);
+    }
+
+    [Fact]
+    public void Parse_SosMalformado_RegistraScanSemCabecalhoEMedeOsDados()
+    {
+        var data = new JpegBuilder().Soi().Dqt().Sof0().Dht()
+            .Segment(JpegMarkers.Sos, 0x02, 0x01, 0x00).Raw(0x11, 0x22, 0xFF, JpegMarkers.Rst0)
+            .Eoi().Build();
+
+        var structure = JpegStructureParser.Parse(data);
+
+        var scan = Assert.Single(structure.Scans);
+        Assert.Null(scan.Header);
+        Assert.Equal(4, scan.EntropyDataLength);
+        Assert.Equal(1, scan.RestartMarkerCount);
+        Assert.Equal(JpegStructureIssueType.InvalidSegmentContent, Assert.Single(structure.Issues).Type);
+        Assert.True(structure.HasEoi);
+    }
+
+    [Fact]
+    public void Parse_ScanSemFimComRestart_ContaAteOFimDoArquivo()
+    {
+        var data = new JpegBuilder().Soi().Dqt().Sof0().Dht().Dri(1)
+            .Sos(0x11, 0xFF, JpegMarkers.Rst0, 0x22, 0xFF)
+            .Build();
+
+        var scan = Assert.Single(JpegStructureParser.Parse(data).Scans);
+
+        Assert.Equal(1, scan.RestartMarkerCount);
+        Assert.Equal(5, scan.EntropyDataLength);
+    }
+
+    [Theory]
+    [InlineData("camera.jpg")]
+    [InlineData("edited.jpg")]
+    [InlineData("no-metadata.jpg")]
+    public void Parse_FixturesReais_LeQuadroEScan(string fixture)
+    {
+        var data = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "Metadata", fixture));
+
+        var structure = JpegStructureParser.Parse(data);
+
+        var frame = Assert.Single(structure.Frames);
+        Assert.Equal(JpegCodingProcess.Baseline, frame.Process);
+        Assert.Equal(JpegEntropyCoding.Huffman, frame.Coding);
+        Assert.Equal(8, frame.Precision);
+        Assert.Equal((64, 48), (frame.Width, frame.Height));
+        Assert.Equal(48, frame.McuCount); // tons de cinza: 8 × 6 blocos
+
+        var scan = Assert.Single(structure.Scans);
+        Assert.Equal([1], scan.Header!.Components.Select(c => (int)c.ComponentId));
+        Assert.Equal(0, scan.RestartInterval);
+        Assert.Equal(0, scan.RestartMarkerCount);
+    }
 }
