@@ -1,4 +1,5 @@
 using ImageAnalysis.Application.Exceptions;
+using ImageAnalysis.Application.JpegStructure;
 using ImageAnalysis.Application.Metadata;
 using ImageAnalysis.Application.Storage;
 using ImageAnalysis.Application.UseCases.ProcessImageAnalysis;
@@ -7,6 +8,7 @@ using ImageAnalysis.Domain.Enums;
 using ImageAnalysis.Domain.ValueObjects;
 using ImageAnalysis.Infrastructure.Persistence.Repositories;
 using ImageAnalysis.Tests.Application.Fakes;
+using ImageAnalysis.Tests.Application.JpegStructure;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ImageAnalysis.Tests.Infrastructure.Persistence;
@@ -19,7 +21,8 @@ namespace ImageAnalysis.Tests.Infrastructure.Persistence;
 [Collection("Postgres")]
 public class ProcessImageAnalysisPersistenceTests
 {
-    private static readonly byte[] ImageBytes = [0xFF, 0xD8, 0xFF, 0xE0, 0xFF, 0xD9];
+    // JPEG estruturalmente válido: só os achados de metadados entram, salvo onde o teste muda a imagem.
+    private static readonly byte[] ImageBytes = JpegBuilder.Minimal().Eoi().Build();
 
     private readonly PostgresFixture _fixture;
     private readonly FakeImageStorage _storage = new();
@@ -67,6 +70,26 @@ public class ProcessImageAnalysisPersistenceTests
         Assert.NotNull(loaded.Result);
         Assert.Equal(AnalysisResultStatus.Inconclusive, loaded.Result.Status);
         Assert.Equal(ConfidenceLevel.Low, loaded.Result.Confidence);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_JpegComDadosDepoisDoEoi_PersisteAchadoDeEstrutura()
+    {
+        var bytes = JpegBuilder.Minimal().Eoi().Raw(0x01, 0x02).Build();
+        _extractor.Json = ReadMetadataJson("edited-photoshop.json");
+        var analysis = await AddAnalysisAsync(bytes);
+
+        var outcome = await ExecuteAsync(analysis.Id);
+
+        Assert.Equal(ProcessImageAnalysisOutcome.Completed, outcome);
+
+        var loaded = await LoadAsync(analysis.Id);
+        var expected = Assert.Single(JpegStructureFindingRules.Evaluate(JpegStructureParser.Parse(bytes)).Findings);
+        var finding = Assert.Single(loaded.Findings, f => f.SourceFindingType == SourceFindingType.JpegStructure);
+        Assert.Equal(expected.Name, finding.Name);
+        Assert.Equal(expected.Description, finding.Description);
+        Assert.Equal(EvidenceKeys(expected.Evidences), EvidenceKeys(finding.Evidences));
+        Assert.Contains(loaded.Findings, f => f.SourceFindingType == SourceFindingType.Metadata);
     }
 
     [Fact]
@@ -140,11 +163,12 @@ public class ProcessImageAnalysisPersistenceTests
         Assert.Equal(findingCount, loaded.Findings.Count);
     }
 
-    private async Task<Analysis> AddAnalysisAsync()
+    private async Task<Analysis> AddAnalysisAsync(byte[]? content = null)
     {
-        var image = new ImageFile("foto.jpg", $"uploads/{Guid.NewGuid()}/original.jpg", ImageBytes.Length, new string('a', 64), "image/jpeg");
+        content ??= ImageBytes;
+        var image = new ImageFile("foto.jpg", $"uploads/{Guid.NewGuid()}/original.jpg", content.Length, new string('a', 64), "image/jpeg");
         var analysis = new Analysis(null, image);
-        _storage.Files[image.StoragePath] = ImageBytes;
+        _storage.Files[image.StoragePath] = content;
 
         await using var dbContext = _fixture.CreateDbContext();
         await new AnalysisRepository(dbContext).AddAsync(analysis);
@@ -159,6 +183,7 @@ public class ProcessImageAnalysisPersistenceTests
         var useCase = new ProcessImageAnalysis(
             new AnalysisRepository(dbContext),
             new MetadataAnalyzer(_storage, _extractor),
+            new JpegStructureAnalyzer(_storage),
             _storage,
             new FakeAnalysisCache(),
             NullLogger<ProcessImageAnalysis>.Instance);

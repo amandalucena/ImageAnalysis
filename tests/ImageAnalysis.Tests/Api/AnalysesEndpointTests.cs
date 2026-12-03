@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
 using ImageAnalysis.API.Contracts;
+using ImageAnalysis.Application.JpegStructure;
 using ImageAnalysis.Application.Metadata;
 using ImageAnalysis.Application.UseCases.GetAnalysisFindings;
 using ImageAnalysis.Application.UseCases.GetAnalysisStatus;
@@ -98,6 +99,26 @@ public class AnalysesEndpointTests
             && e.Strength == "Medium"
             && e.Direction == "SupportsManipulation"
             && e.Description.Contains("Photoshop"));
+    }
+
+    // Ponta a ponta do JpegStructureAnalyzer: bytes anexados depois do EOI de um JPEG legível pelo
+    // ExifTool geram o achado de dados finais, consultável com a origem JpegStructure.
+    [Fact]
+    public async Task Post_JpegComDadosDepoisDoEoi_WorkerGravaAchadoDeEstruturaConsultavel()
+    {
+        byte[] content = [.. ReadImageFixture("camera.jpg"), 0x01, 0x02, 0x03, 0x04];
+        var id = await CreateAnalysis(Form(content, "camera.jpg"));
+        await WaitForStatus(id, "Completed", TimeSpan.FromSeconds(30));
+
+        var findings = await GetFindings(id);
+
+        var trailing = Assert.Single(findings.Findings, f => f.Name == JpegStructureFindingNames.TrailingData);
+        Assert.Equal("JpegStructure", trailing.Source);
+        var evidence = Assert.Single(trailing.Evidences);
+        Assert.Equal(JpegStructureEvidenceNames.UnknownTrailingData, evidence.Name);
+        Assert.Equal("Low", evidence.Strength);
+        Assert.Equal("SupportsManipulation", evidence.Direction);
+        Assert.Contains("4 byte(s)", evidence.Description);
     }
 
     // Contrato com o frontend nos níveis que só aparecem com achados: campos em camelCase e

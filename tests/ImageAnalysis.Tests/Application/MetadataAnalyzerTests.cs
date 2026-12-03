@@ -1,5 +1,6 @@
 using ImageAnalysis.Application;
 using ImageAnalysis.Application.Exceptions;
+using ImageAnalysis.Application.JpegStructure;
 using ImageAnalysis.Application.Metadata;
 using ImageAnalysis.Domain.Enums;
 using ImageAnalysis.Domain.Interfaces;
@@ -217,7 +218,7 @@ public class MetadataAnalyzerTests
     // --- DI ---
 
     [Fact]
-    public void AddApplication_ConcretoEInterfaceResolvemAMesmaInstanciaNoEscopo()
+    public void AddApplication_ConcretosEInterfaceResolvemAsMesmasInstanciasNoEscopo()
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -228,10 +229,13 @@ public class MetadataAnalyzerTests
         using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         using var scope = provider.CreateScope();
 
-        var concrete = scope.ServiceProvider.GetRequiredService<MetadataAnalyzer>();
-        var analyzers = scope.ServiceProvider.GetServices<IImageAnalyzer>();
+        var metadata = scope.ServiceProvider.GetRequiredService<MetadataAnalyzer>();
+        var jpegStructure = scope.ServiceProvider.GetRequiredService<JpegStructureAnalyzer>();
+        var analyzers = scope.ServiceProvider.GetServices<IImageAnalyzer>().ToList();
 
-        Assert.Same(concrete, Assert.Single(analyzers));
+        Assert.Equal(2, analyzers.Count);
+        Assert.Same(metadata, analyzers[0]);
+        Assert.Same(jpegStructure, analyzers[1]);
     }
 
     private static string Fixture(string name) =>

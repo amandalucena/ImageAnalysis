@@ -1,4 +1,5 @@
 using ImageAnalysis.Application.Exceptions;
+using ImageAnalysis.Application.JpegStructure;
 using System.Text;
 using ImageAnalysis.Application.Metadata;
 using ImageAnalysis.Application.Storage;
@@ -8,13 +9,15 @@ using ImageAnalysis.Domain.Enums;
 using ImageAnalysis.Domain.Exceptions;
 using ImageAnalysis.Domain.ValueObjects;
 using ImageAnalysis.Tests.Application.Fakes;
+using ImageAnalysis.Tests.Application.JpegStructure;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ImageAnalysis.Tests.Application;
 
 public class ProcessImageAnalysisTests
 {
-    private static readonly byte[] ImageBytes = [0xFF, 0xD8, 0xFF, 0xE0, 0xFF, 0xD9];
+    // JPEG estruturalmente válido: o JpegStructureAnalyzer não gera achados para ele.
+    private static readonly byte[] ImageBytes = JpegBuilder.Minimal().Eoi().Build();
 
     private readonly FakeAnalysisRepository _repository = new();
     private readonly FakeImageStorage _storage = new();
@@ -516,6 +519,67 @@ public class ProcessImageAnalysisTests
         Assert.Empty(_cache.RemoveAllCalls);
     }
 
+    // ---------- JpegStructureAnalyzer ----------
+
+    [Fact]
+    public async Task ExecuteAsync_JpegComDadosDepoisDoEoi_GravaAchadoDeEstruturaJuntoComOsDeMetadados()
+    {
+        var analysis = AddAnalysis();
+        _storage.Files[analysis.Image.StoragePath] = JpegBuilder.Minimal().Eoi().Raw(0x01, 0x02).Build();
+        _extractor.Json = ReadMetadataJson("edited-photoshop.json");
+
+        var outcome = await Execute(analysis.Id);
+
+        Assert.Equal(ProcessImageAnalysisOutcome.Completed, outcome);
+        var structure = Assert.Single(analysis.Findings, f => f.SourceFindingType == SourceFindingType.JpegStructure);
+        Assert.Equal(JpegStructureFindingNames.TrailingData, structure.Name);
+        Assert.Contains(analysis.Findings, f => f.SourceFindingType == SourceFindingType.Metadata);
+        Assert.Equal(analysis.Findings.Count, _repository.SavedFindingCounts[1]);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_JpegSemProblemas_NaoGravaAchadoDeEstrutura()
+    {
+        var analysis = AddAnalysis();
+
+        await Execute(analysis.Id);
+
+        Assert.Equal(AnalysisStatus.Completed, analysis.Status);
+        Assert.DoesNotContain(analysis.Findings, f => f.SourceFindingType == SourceFindingType.JpegStructure);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ImagemQueNaoEJpeg_ConcluiSemAchadoDeEstrutura()
+    {
+        var image = new ImageFile("foto.png", $"uploads/{Guid.NewGuid()}/original.png", 1_024, new string('a', 64), "image/png");
+        var analysis = new Analysis(null, image);
+        _repository.Analyses.Add(analysis);
+        _storage.Files[image.StoragePath] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+
+        var outcome = await Execute(analysis.Id);
+
+        // O dump mínimo gera só o achado de metadados ausentes; nenhum de estrutura JPEG.
+        Assert.Equal(ProcessImageAnalysisOutcome.Completed, outcome);
+        Assert.DoesNotContain(analysis.Findings, f => f.SourceFindingType == SourceFindingType.JpegStructure);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ImagemAcimaDoLimiteDoAnalisadorJpeg_GravaInvalidImageFormatSemDumpNemAchados()
+    {
+        var analysis = AddAnalysis();
+        _storage.Files[analysis.Image.StoragePath] = new byte[JpegStructureAnalyzer.MaxFileSizeInBytes + 1];
+        _extractor.Json = ReadMetadataJson("edited-photoshop.json");
+
+        var outcome = await Execute(analysis.Id);
+
+        Assert.Equal(ProcessImageAnalysisOutcome.Failed, outcome);
+        Assert.Equal(AnalysisFailureType.InvalidImageFormat, analysis.Failure?.Type);
+        Assert.Equal("A imagem é grande demais para ser analisada.", analysis.Failure?.Message);
+        Assert.Null(analysis.Metadata);
+        Assert.Empty(analysis.Findings);
+        Assert.False(_storage.Files.ContainsKey(AnalysisStorageKeys.RawMetadata(analysis.Id)));
+    }
+
     private Analysis AddAnalysis()
     {
         var image = new ImageFile("foto.jpg", $"uploads/{Guid.NewGuid()}/original.jpg", 1_024, new string('a', 64), "image/jpeg");
@@ -530,7 +594,13 @@ public class ProcessImageAnalysisTests
         File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "MetadataJson", name));
 
     private ProcessImageAnalysis CreateUseCase() =>
-        new(_repository, new MetadataAnalyzer(_storage, _extractor), _storage, _cache, NullLogger<ProcessImageAnalysis>.Instance);
+        new(
+            _repository,
+            new MetadataAnalyzer(_storage, _extractor),
+            new JpegStructureAnalyzer(_storage),
+            _storage,
+            _cache,
+            NullLogger<ProcessImageAnalysis>.Instance);
 
     private Task<ProcessImageAnalysisOutcome> Execute(Guid analysisId) =>
         CreateUseCase().ExecuteAsync(new ProcessImageAnalysisCommand(analysisId));
