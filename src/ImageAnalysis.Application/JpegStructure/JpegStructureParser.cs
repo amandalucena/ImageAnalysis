@@ -46,12 +46,17 @@ public static class JpegStructureParser
         // Intervalo do último DRI lido; null quando esse DRI está malformado.
         int? restartInterval = 0;
 
+        // A leitura parou antes do fim do arquivo (tamanho inválido ou limite atingido): a falta
+        // do EOI não é conhecida, porque o resto do arquivo não foi lido.
+        var stoppedEarly = false;
+
         while (position < data.Length)
         {
             if (segments.Count >= MaxSegments || issues.Count >= MaxIssues)
             {
                 issues.Add(new(JpegStructureIssueType.LimitExceeded, position,
                     $"Limite de {MaxSegments} segmentos ou {MaxIssues} problemas atingido; o restante do arquivo não foi lido."));
+                stoppedEarly = true;
                 break;
             }
 
@@ -122,6 +127,7 @@ public static class JpegStructureParser
                 // Sem um tamanho válido não há como saber onde o próximo segmento começa.
                 issues.Add(new(JpegStructureIssueType.InvalidSegmentLength, offset,
                     $"O segmento {name} declara tamanho {length}, menor que o mínimo de 2."));
+                stoppedEarly = true;
                 break;
             }
 
@@ -181,7 +187,7 @@ public static class JpegStructureParser
             segments.Add(new JpegSegment(marker, name, offset, length, appIdentifier, entropyDataLength));
         }
 
-        if (eoiOffset is null)
+        if (eoiOffset is null && !stoppedEarly)
             issues.Add(new(JpegStructureIssueType.MissingEoi, data.Length, "O arquivo termina sem o marcador EOI (FF D9)."));
 
         var trailingStart = eoiOffset + 2;
@@ -189,9 +195,13 @@ public static class JpegStructureParser
             && data.Length - start >= 3
             && data[start] == 0xFF && data[start + 1] == JpegMarkers.Soi && data[start + 2] == 0xFF;
 
+        var trailingIsPadding = trailingStart is int padStart && padStart < data.Length
+            && (!data[padStart..].ContainsAnyExcept((byte)0x00) || !data[padStart..].ContainsAnyExcept((byte)0xFF));
+
         return new JpegFileStructure(data.Length, segments, issues, eoiOffset)
         {
             TrailingDataStartsWithJpeg = trailingStartsWithJpeg,
+            TrailingDataIsPadding = trailingIsPadding,
             Frames = frames,
             Scans = scans,
             QuantizationTables = quantizationTables,

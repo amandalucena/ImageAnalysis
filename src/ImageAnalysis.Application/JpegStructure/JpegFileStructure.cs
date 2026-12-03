@@ -105,6 +105,10 @@ public sealed record JpegFileStructure
     // miniaturas MPF, motion photos ou imagens concatenadas.
     public bool TrailingDataStartsWithJpeg { get; init; }
 
+    // Os dados depois do EOI são só bytes 00 ou só bytes FF: enchimento que alguns codificadores
+    // e gravadores de MPF deixam no fim do arquivo, sem conteúdo.
+    public bool TrailingDataIsPadding { get; init; }
+
     // Cabeçalhos SOF legíveis, na ordem do arquivo. Um JPEG comum tem exatamente um.
     public IReadOnlyList<JpegFrameHeader> Frames { get; init; } = [];
 

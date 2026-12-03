@@ -481,6 +481,44 @@ public class JpegStructureFindingRulesTests
         Assert.Null(JpegStructureFindingRules.EmbeddedJpegAfterEoi(structure));
     }
 
+    [Theory]
+    [InlineData(0x00)]
+    [InlineData(0xFF)]
+    public void TrailingData_SoEnchimento_EvidenciaNeutral(byte fill)
+    {
+        var structure = Parse(JpegBuilder.Minimal().Eoi().Raw(Enumerable.Repeat(fill, 300).ToArray()));
+
+        var evidence = SingleEvidence(
+            JpegStructureFindingRules.TrailingData(structure),
+            JpegStructureFindingNames.TrailingData,
+            JpegStructureEvidenceNames.TrailingPadding);
+
+        Assert.Equal(EvidenceDirection.Neutral, evidence.Direction);
+        Assert.Contains("300 byte(s)", evidence.Description);
+    }
+
+    [Fact]
+    public void TrailingData_EnchimentoMisturado_ContinuaDesconhecido()
+    {
+        var structure = Parse(JpegBuilder.Minimal().Eoi().Raw(0x00, 0x00, 0xFF, 0xFF));
+
+        SingleEvidence(
+            JpegStructureFindingRules.TrailingData(structure),
+            JpegStructureFindingNames.TrailingData,
+            JpegStructureEvidenceNames.UnknownTrailingData);
+    }
+
+    [Fact]
+    public void MalformedStructure_TamanhoInvalido_NaoAcusaFaltaDeEoi()
+    {
+        var builder = new JpegBuilder().Soi().Raw(0xFF, JpegMarkers.App0, 0x00, 0x01).Dqt().Sof0().Dht().Sos(0x12).Eoi();
+
+        SingleEvidence(
+            JpegStructureFindingRules.MalformedStructure(Parse(builder)),
+            JpegStructureFindingNames.MalformedStructure,
+            JpegStructureEvidenceNames.InvalidSegmentLength);
+    }
+
     [Fact]
     public void TrailingData_SemDadosDepoisDoEoi_RetornaNull()
     {

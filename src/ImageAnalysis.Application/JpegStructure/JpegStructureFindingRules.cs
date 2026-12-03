@@ -364,7 +364,9 @@ public static class JpegStructureFindingRules
     /// dados desse componente. Diferença na contagem, sequência RST0…RST7 quebrada ou RSTn sem
     /// DRI indicam dados comprimidos cortados, colados ou corrompidos. Low: corrupção é a causa
     /// mais comum, e o mesmo fato pode já estar no achado de estrutura malformada.
-    /// O último scan de um arquivo sem EOI não é contado: ele foi cortado, e isso já é MissingEoi.
+    /// Na contagem, o último scan de um arquivo sem EOI fica de fora: ele foi cortado, e o corte
+    /// só reduz o número de RSTn, o que já está no achado de estrutura. A sequência quebrada e os
+    /// RSTn sem DRI continuam valendo para ele, porque um corte não cria marcadores.
     /// Sem altura no SOF (definida por DNL) não há como calcular o esperado.
     /// </summary>
     public static AnalyzerFinding? RestartMarkersMismatch(JpegFileStructure structure)
@@ -474,7 +476,8 @@ public static class JpegStructureFindingRules
     /// <summary>
     /// Bytes depois do fim da imagem que não são outro JPEG. Os decodificadores os ignoram, então
     /// podem esconder conteúdo ou sobrar de uma edição que regravou o arquivo sem truncá-lo. Low:
-    /// alguns fabricantes também anexam dados próprios depois do EOI.
+    /// alguns fabricantes também anexam dados próprios depois do EOI. Só bytes 00 ou só FF são
+    /// enchimento deixado por codificadores, sem conteúdo: registrados como fato (Neutral).
     /// </summary>
     public static AnalyzerFinding? TrailingData(JpegFileStructure structure)
     {
@@ -482,6 +485,20 @@ public static class JpegStructureFindingRules
 
         if (structure.TrailingDataLength == 0 || structure.TrailingDataStartsWithJpeg)
             return null;
+
+        if (structure.TrailingDataIsPadding)
+            return new AnalyzerFinding(
+                JpegStructureFindingNames.TrailingData,
+                "Há bytes de enchimento depois do fim da imagem.",
+                [
+                    new AnalyzerEvidence(
+                        JpegStructureEvidenceNames.TrailingPadding,
+                        $"{structure.TrailingDataLength} byte(s) depois do EOI, a partir da {At(structure.TrailingDataOffset!.Value)}, " +
+                        "são todos iguais (00 ou FF). Alguns codificadores deixam esse enchimento no fim do arquivo; " +
+                        "ele não tem conteúdo e não indica manipulação.",
+                        EvidenceStrength.Low,
+                        EvidenceDirection.Neutral)
+                ]);
 
         return new AnalyzerFinding(
             JpegStructureFindingNames.TrailingData,

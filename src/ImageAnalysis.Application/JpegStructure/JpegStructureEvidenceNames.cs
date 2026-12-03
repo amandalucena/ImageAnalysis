@@ -42,4 +42,5 @@ public static class JpegStructureEvidenceNames
     // jpeg.embedded-jpeg-after-eoi / jpeg.trailing-data
     public const string EmbeddedJpeg = "embedded-jpeg";
     public const string UnknownTrailingData = "unknown-trailing-data";
+    public const string TrailingPadding = "trailing-padding";
 }

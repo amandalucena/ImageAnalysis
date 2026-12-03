@@ -211,10 +211,9 @@ public class JpegStructureParserTests
 
         var structure = JpegStructureParser.Parse(data);
 
+        // O EOI existe, mas a leitura parou antes dele: não há como afirmar que ele falta.
         Assert.Equal(["SOI"], structure.Segments.Select(s => s.Name));
-        Assert.Equal(
-            [JpegStructureIssueType.InvalidSegmentLength, JpegStructureIssueType.MissingEoi],
-            structure.Issues.Select(i => i.Type));
+        Assert.Equal(JpegStructureIssueType.InvalidSegmentLength, Assert.Single(structure.Issues).Type);
     }
 
     [Fact]
@@ -279,7 +278,27 @@ public class JpegStructureParserTests
         Assert.Equal(9, structure.TrailingDataLength);
         Assert.Equal(trailingOffset, structure.TrailingDataOffset);
         Assert.False(structure.TrailingDataStartsWithJpeg);
+        Assert.False(structure.TrailingDataIsPadding);
         Assert.Empty(structure.Issues);
+    }
+
+    [Theory]
+    [InlineData(0x00)]
+    [InlineData(0xFF)]
+    public void Parse_EnchimentoDepoisDoEoi_IndicaPadding(byte fill)
+    {
+        var data = JpegBuilder.Minimal().Eoi().Raw(Enumerable.Repeat(fill, 300).ToArray()).Build();
+
+        var structure = JpegStructureParser.Parse(data);
+
+        Assert.Equal(300, structure.TrailingDataLength);
+        Assert.True(structure.TrailingDataIsPadding);
+    }
+
+    [Fact]
+    public void Parse_SemDadosDepoisDoEoi_NaoIndicaPadding()
+    {
+        Assert.False(JpegStructureParser.Parse(JpegBuilder.Minimal().Eoi().Build()).TrailingDataIsPadding);
     }
 
     [Fact]
@@ -338,6 +357,7 @@ public class JpegStructureParserTests
 
         Assert.Equal(JpegStructureParser.MaxSegments, structure.Segments.Count);
         Assert.Contains(structure.Issues, i => i.Type == JpegStructureIssueType.LimitExceeded);
+        Assert.DoesNotContain(structure.Issues, i => i.Type == JpegStructureIssueType.MissingEoi);
         Assert.False(structure.HasEoi);
     }
 
