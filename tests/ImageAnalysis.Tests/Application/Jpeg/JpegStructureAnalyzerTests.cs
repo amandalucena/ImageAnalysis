@@ -89,7 +89,7 @@ public class JpegStructureAnalyzerTests
     // --- DI ---
 
     [Fact]
-    public void AddApplication_RegistraOsDoisAnalisadoresComAMesmaInstanciaDoConcreto()
+    public void AddApplication_RegistraOsAnalisadoresComAMesmaInstanciaDoConcreto()
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -105,7 +105,10 @@ public class JpegStructureAnalyzerTests
 
         Assert.Same(concrete, Assert.Single(analyzers.OfType<JpegStructureAnalyzer>()));
         Assert.Single(analyzers.OfType<MetadataAnalyzer>());
-        Assert.Equal(2, analyzers.Length);
+        Assert.Same(
+            scope.ServiceProvider.GetRequiredService<ImageAnalysis.Application.Compression.CompressionAnalyzer>(),
+            Assert.Single(analyzers.OfType<ImageAnalysis.Application.Compression.CompressionAnalyzer>()));
+        Assert.Equal(3, analyzers.Length);
     }
 
     private AnalyzerContext Store(byte[] bytes, string mimeType)

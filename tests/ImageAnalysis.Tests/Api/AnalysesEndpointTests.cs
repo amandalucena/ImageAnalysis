@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
 using ImageAnalysis.API.Contracts;
+using ImageAnalysis.Application.Compression;
 using ImageAnalysis.Application.Jpeg;
 using ImageAnalysis.Application.Metadata;
 using ImageAnalysis.Application.UseCases.GetAnalysisFindings;
@@ -132,7 +133,9 @@ public class AnalysesEndpointTests
     }
 
     // Contraponto: uma foto de câmera sem sinais de edição conclui sem achados que apoiem
-    // manipulação; da estrutura JPEG sai só o perfil de codificação, que é informativo.
+    // manipulação. Saem só achados informativos: o perfil de codificação da estrutura JPEG e,
+    // da compressão, o perfil de quantização e a dupla compressão (não avaliável numa imagem
+    // tão pequena).
     [Fact]
     public async Task Post_FotoDeCamera_WorkerConcluiSemAchadosDeManipulacao()
     {
@@ -142,9 +145,15 @@ public class AnalysesEndpointTests
         var findings = await GetFindings(id);
 
         Assert.Equal("Completed", findings.Status);
-        var finding = Assert.Single(findings.Findings);
-        Assert.Equal(JpegStructureFindingNames.EncodingProfile, finding.Name);
-        Assert.Equal(nameof(SourceFindingType.JpegStructure), finding.Source);
+        Assert.Equal(
+            [
+                (nameof(SourceFindingType.Compression), CompressionFindingNames.DoubleCompression),
+                (nameof(SourceFindingType.Compression), CompressionFindingNames.QuantizationProfile),
+                (nameof(SourceFindingType.JpegStructure), JpegStructureFindingNames.EncodingProfile),
+            ],
+            findings.Findings.Select(f => (f.Source, f.Name)).Order());
+        Assert.All(findings.Findings.SelectMany(f => f.Evidences),
+            e => Assert.Equal(nameof(EvidenceDirection.Neutral), e.Direction));
     }
 
     [Fact]
