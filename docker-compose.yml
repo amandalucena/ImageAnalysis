@@ -1,4 +1,4 @@
-  name: imageanalysis
+name: imageanalysis
 
 services:
   api:
