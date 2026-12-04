@@ -9,6 +9,7 @@ public static class CompressionFindingNames
 {
     public const string QuantizationProfile = "compression.quantization-profile";
     public const string InconsistentQuantization = "compression.inconsistent-quantization";
+    public const string DoubleCompression = "compression.double-compression";
 }
 
 /// <summary>
@@ -25,4 +26,9 @@ public static class CompressionEvidenceNames
     public const string MixedLibjpegQualities = "mixed-libjpeg-qualities";
     public const string PartialLibjpegTables = "partial-libjpeg-tables";
     public const string ZeroQuantizationStep = "zero-quantization-step";
+
+    // compression.double-compression: exatamente uma das três.
+    public const string DoubleCompressionDetected = "double-compression-detected";
+    public const string DoubleCompressionNotDetected = "double-compression-not-detected";
+    public const string DoubleCompressionNotEvaluable = "double-compression-not-evaluable";
 }

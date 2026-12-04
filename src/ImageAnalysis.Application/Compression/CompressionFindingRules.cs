@@ -18,17 +18,25 @@ namespace ImageAnalysis.Application.Compression;
 /// </summary>
 public static class CompressionFindingRules
 {
+    // Dupla compressão com evidência Medium: padrão em pelo menos 6 frequências, que são ao menos
+    // 60% das usáveis, e decodificação sem problemas.
+    public const int MediumMinPositiveFrequencies = 6;
+    public const double MediumMinPositiveFraction = 0.6;
+
     /// <summary>
-    /// Aplica todas as regras do nível 1 (tabelas de quantização) e junta os achados, em ordem fixa.
+    /// Aplica as regras do nível 1 (tabelas de quantização) e, quando informada, a do nível 2
+    /// (coeficientes DCT), e junta os achados, em ordem fixa.
     /// </summary>
-    public static AnalyzerResult Evaluate(IReadOnlyList<QuantizationTableAssessment> assessments)
+    public static AnalyzerResult Evaluate(
+        IReadOnlyList<QuantizationTableAssessment> assessments, CoefficientEvaluation? coefficients = null)
     {
         ArgumentNullException.ThrowIfNull(assessments);
 
         AnalyzerFinding?[] findings =
         [
             QuantizationProfile(assessments),
-            InconsistentQuantization(assessments)
+            InconsistentQuantization(assessments),
+            coefficients is null ? null : DoubleCompression(coefficients)
         ];
 
         var found = findings.OfType<AnalyzerFinding>().ToArray();
@@ -144,6 +152,73 @@ public static class CompressionFindingRules
             "As tabelas de quantização não são as que um codificador comum grava.",
             evidences);
     }
+
+    /// <summary>
+    /// Resultado da análise dos coeficientes, sempre com uma evidência:
+    /// <list type="bullet">
+    /// <item>Dupla compressão detectada: a favor de manipulação, Low ou Medium. Nunca High: salvar
+    /// de novo sem editar, e reenviar por redes sociais e mensageiros, deixam o mesmo padrão.</item>
+    /// <item>Não detectada: Neutral. Não é evidência de autenticidade, porque várias formas de
+    /// dupla compressão não deixam esse padrão.</item>
+    /// <item>Não avaliável: Neutral, com o motivo.</item>
+    /// </list>
+    /// </summary>
+    public static AnalyzerFinding DoubleCompression(CoefficientEvaluation evaluation)
+    {
+        ArgumentNullException.ThrowIfNull(evaluation);
+
+        return new AnalyzerFinding(
+            CompressionFindingNames.DoubleCompression,
+            "Busca do padrão de dupla compressão JPEG nos histogramas dos coeficientes DCT da imagem.",
+            [DoubleCompressionEvidence(evaluation)]);
+    }
+
+    private static AnalyzerEvidence DoubleCompressionEvidence(CoefficientEvaluation evaluation)
+    {
+        var assessment = evaluation.Assessment;
+        var partial = evaluation.DecodeProblems > 0
+            ? $" Parte dos dados comprimidos não pôde ser lida ({evaluation.DecodeProblems} problema(s)); a análise usou os blocos lidos."
+            : "";
+
+        if (assessment is null || assessment.Verdict == DoubleCompressionVerdict.NotEvaluable)
+        {
+            var reason = assessment?.NotEvaluableReason ?? evaluation.UnavailableReason ?? "Os coeficientes não puderam ser lidos.";
+            return Fact(
+                CompressionEvidenceNames.DoubleCompressionNotEvaluable,
+                $"A dupla compressão não pôde ser avaliada: {LowerFirst(reason)} Isso não diz nada sobre a imagem.{partial}");
+        }
+
+        var frequencies = $"{assessment.PositiveFrequencies} de {assessment.UsableFrequencies} frequências analisadas";
+
+        if (assessment.Verdict == DoubleCompressionVerdict.NotDetected)
+            return Fact(
+                CompressionEvidenceNames.DoubleCompressionNotDetected,
+                $"Os histogramas dos coeficientes não mostram o padrão de dupla compressão ({frequencies} com o " +
+                "padrão, abaixo do mínimo). Isso não prova que a imagem foi comprimida uma única vez: salvar de novo " +
+                "com a mesma qualidade, com qualidade bem menor, ou depois de recortar não deixa esse padrão." + partial);
+
+        var strong = evaluation.DecodeProblems == 0
+            && assessment.PositiveFrequencies >= MediumMinPositiveFrequencies
+            && assessment.PositiveFrequencies >= MediumMinPositiveFraction * assessment.UsableFrequencies;
+
+        var primary = evaluation.IsLuminance && assessment.PrimaryQuality is { } quality
+            ? $" Os passos da primeira compressão batem com a tabela da libjpeg na qualidade {quality}."
+            : "";
+
+        return new AnalyzerEvidence(
+            CompressionEvidenceNames.DoubleCompressionDetected,
+            $"Os histogramas dos coeficientes têm o padrão periódico de uma compressão JPEG anterior com outra tabela " +
+            $"({frequencies}).{primary} A imagem foi descomprimida e gravada de novo como JPEG, o que acontece em " +
+            "edições, mas também ao salvar de novo sem editar e ao reenviar por redes sociais e mensageiros. " +
+            "Sozinho, não indica manipulação do conteúdo." + partial,
+            strong ? EvidenceStrength.Medium : EvidenceStrength.Low,
+            EvidenceDirection.SupportsManipulation);
+    }
+
+    private static string LowerFirst(string text) =>
+        text.Length > 0 && char.IsUpper(text[0]) && (text.Length == 1 || !char.IsUpper(text[1]))
+            ? char.ToLowerInvariant(text[0]) + text[1..]
+            : text;
 
     // Avaliação com o papel informado cuja tabela identifica o codificador (não é toda de 1).
     // Com mais de uma tabela no mesmo papel (ex.: Cb e Cr com tabelas diferentes), vale a primeira.
