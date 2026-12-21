@@ -1,5 +1,6 @@
 using ImageAnalysis.Application.Exceptions;
 using System.Text;
+using ImageAnalysis.Application.Compression;
 using ImageAnalysis.Application.Jpeg;
 using ImageAnalysis.Application.Metadata;
 using ImageAnalysis.Application.Storage;
@@ -262,14 +263,55 @@ public class ProcessImageAnalysisTests
         Assert.DoesNotContain(analysis.Findings, f => f.SourceFindingType == SourceFindingType.JpegStructure);
     }
 
+    // --- Compressão (23.6) ---
+
     [Fact]
-    public async Task ExecuteAsync_ResultadoCitaAsDuasAnalises()
+    public async Task ExecuteAsync_JpegReal_GravaOsAchadosDeCompressao()
+    {
+        var analysis = AddAnalysis(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "Metadata", "camera.jpg")));
+
+        await Execute(analysis.Id);
+
+        Assert.Equal(AnalysisStatus.Completed, analysis.Status);
+        var compression = analysis.Findings.Where(f => f.SourceFindingType == SourceFindingType.Compression).ToArray();
+        Assert.Equal(
+            [CompressionFindingNames.DoubleCompression, CompressionFindingNames.QuantizationProfile],
+            compression.Select(f => f.Name).Order());
+        Assert.All(compression, f => Assert.NotEmpty(f.Evidences));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_JpegMalformado_ConcluiComOsAchadosDeCompressaoPossiveis()
+    {
+        // ImageBytes é um JPEG malformado, sem quadro: a dupla compressão fica não avaliável.
+        var analysis = AddAnalysis();
+
+        await Execute(analysis.Id);
+
+        Assert.Equal(AnalysisStatus.Completed, analysis.Status);
+        var finding = Assert.Single(analysis.Findings, f => f.SourceFindingType == SourceFindingType.Compression);
+        Assert.Equal(CompressionFindingNames.DoubleCompression, finding.Name);
+        Assert.Equal(CompressionEvidenceNames.DoubleCompressionNotEvaluable, Assert.Single(finding.Evidences).Name);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ImagemPng_NaoGravaAchadosDeCompressao()
+    {
+        var analysis = AddAnalysis(bytes: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A], mimeType: "image/png");
+
+        await Execute(analysis.Id);
+
+        Assert.DoesNotContain(analysis.Findings, f => f.SourceFindingType == SourceFindingType.Compression);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ResultadoCitaAsAnalisesExecutadas()
     {
         var analysis = AddAnalysis();
 
         await Execute(analysis.Id);
 
-        Assert.Contains("metadados e da estrutura JPEG", analysis.Result!.Summary);
+        Assert.Contains("metadados, da estrutura JPEG e da compressão", analysis.Result!.Summary);
     }
 
     [Fact]
@@ -584,6 +626,7 @@ public class ProcessImageAnalysisTests
             _repository,
             new MetadataAnalyzer(_storage, _extractor),
             new JpegStructureAnalyzer(_storage),
+            new CompressionAnalyzer(_storage),
             _storage,
             _cache,
             NullLogger<ProcessImageAnalysis>.Instance);

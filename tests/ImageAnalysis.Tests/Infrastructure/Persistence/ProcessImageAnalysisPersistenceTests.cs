@@ -1,3 +1,4 @@
+using ImageAnalysis.Application.Compression;
 using ImageAnalysis.Application.Exceptions;
 using ImageAnalysis.Application.Jpeg;
 using ImageAnalysis.Application.Metadata;
@@ -78,6 +79,18 @@ public class ProcessImageAnalysisPersistenceTests
         foreach (var expectedFinding in expectedJpeg)
         {
             var finding = Assert.Single(loadedJpeg, f => f.Name == expectedFinding.Name);
+            Assert.Equal(EvidenceKeys(expectedFinding.Evidences), EvidenceKeys(finding.Evidences));
+        }
+
+        // E os de compressão, com as evidências e a força/direção de cada uma.
+        var expectedCompression = CompressionAnalyzer.Analyze(ImageBytes).Findings;
+        var loadedCompression = loaded.Findings.Where(f => f.SourceFindingType == SourceFindingType.Compression).ToArray();
+        Assert.NotEmpty(expectedCompression);
+        Assert.Equal(expectedCompression.Select(f => f.Name).Order(), loadedCompression.Select(f => f.Name).Order());
+
+        foreach (var expectedFinding in expectedCompression)
+        {
+            var finding = Assert.Single(loadedCompression, f => f.Name == expectedFinding.Name);
             Assert.Equal(EvidenceKeys(expectedFinding.Evidences), EvidenceKeys(finding.Evidences));
         }
 
@@ -177,6 +190,7 @@ public class ProcessImageAnalysisPersistenceTests
             new AnalysisRepository(dbContext),
             new MetadataAnalyzer(_storage, _extractor),
             new JpegStructureAnalyzer(_storage),
+            new CompressionAnalyzer(_storage),
             _storage,
             new FakeAnalysisCache(),
             NullLogger<ProcessImageAnalysis>.Instance);

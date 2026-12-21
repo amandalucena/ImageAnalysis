@@ -1,3 +1,4 @@
+using ImageAnalysis.Application.Compression;
 using ImageAnalysis.Application.Jpeg;
 using ImageAnalysis.Application.Metadata;
 using ImageAnalysis.Application.UseCases.CreateImageAnalysis;
@@ -30,6 +31,9 @@ public static class DependencyInjection
 
         services.AddScoped<JpegStructureAnalyzer>();
         services.AddScoped<IImageAnalyzer>(sp => sp.GetRequiredService<JpegStructureAnalyzer>());
+
+        services.AddScoped<CompressionAnalyzer>();
+        services.AddScoped<IImageAnalyzer>(sp => sp.GetRequiredService<CompressionAnalyzer>());
 
         return services;
     }
